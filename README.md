@@ -21,10 +21,13 @@ Have console access ready, because the names change at the next boot.
 
 ```fish
 sudo bash setup.sh
-sudo reboot
 ```
 
-The 10 GbE port has no readable MAC until the new kernel is running. Run both commands once more after the first reboot to name it.
+Only reboot after setup succeeds and asks you to. Use `sudo reboot` with KVM open. If the installer names a new kernel, boot that version and check `uname -r` and the management route. Run `sudo bash setup.sh` again from this checkout once the driver exposes the 10 GbE MAC. Reboot once more if prompted.
+
+If the RTL8127 is missing from PCI, check onboard LAN in UEFI. If the running driver supports it but no interface appears, inspect `lspci -nnk` and `sudo journalctl -k -b` before retrying.
+
+On a staging failure the installer restores the network files from the start of that run and attempts to rebuild the boot images. APT changes can persist. If recovery fails, stay on the running kernel and repair the reported problem through KVM before rebooting.
 
 The script keeps the DHCP configuration of the 5 GbE port under its new name. It does not configure `lan10g`.
 
@@ -44,9 +47,8 @@ Run at the console. If the bus number has changed since the backup, correct the 
 
 ```fish
 sudo cp -a /root/interfaces.before-lab-ethernet /etc/network/interfaces
-sudo rm -f /etc/systemd/network/10-lan5g.link /etc/systemd/network/10-lan10g.link
-sudo update-initramfs -u -k all
-sudo reboot
+and sudo rm -f /etc/systemd/network/10-lan5g.link /etc/systemd/network/10-lan10g.link
+and sudo update-initramfs -u -k all
 ```
 
-If the new kernel does not boot, choose the previous one in GRUB under Advanced options.
+Verify the restored DHCP name and successful image rebuild before running `sudo reboot`. If the new kernel does not boot, choose the previous one in GRUB under Advanced options.
