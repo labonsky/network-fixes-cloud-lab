@@ -6,7 +6,7 @@ die() { echo "Network setup: $*" >&2; exit 1; }
 source /etc/os-release
 [[ $VERSION_CODENAME == trixie && $(dpkg --print-architecture) == amd64 ]] || die 'Expected Debian 13 amd64.'
 
-# Require exactly one of each model. Their PCI bus numbers can change after a CMOS reset.
+# Require exactly one of each model.
 for id in 8126 8127; do
     mapfile -t ports < <(lspci -Dn -d "10ec:$id" | awk '{print $1}')
     [[ ${#ports[@]} == 1 ]] || die "Expected one 10ec:$id. Check onboard LAN settings in UEFI."

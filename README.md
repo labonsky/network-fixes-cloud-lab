@@ -9,9 +9,9 @@ The [bootstrap](https://github.com/labonsky/labonsky-bootstrap) integration runs
 
 udev matches the two distinct PCI device IDs. This works before the 10 GbE port has a Linux interface or a known MAC. The script expects one controller of each type. It keeps ifupdown and adds an initramfs hook so future kernels use the same names.
 
-## Incident and status
+## Why fixed names matter
 
-The owner traced the change to a CMOS reset that enabled onboard 10 GbE in UEFI. On 21 December 2026 the RTL8126A was at 0000:10:00.0 (enp16s0). From the 22 December 15:06 CET boot it was at 0000:11:00.0 (enp17s0). The same MAC and kernel 6.12.122 appeared on both boots. DHCP recovered after updating the interface name. The 5 GbE link negotiated at full duplex. The RTL8127 was visible on PCI but absent from the running r8169 driver's device IDs. The new names, kernel and physical 10 GbE link await lab verification.
+Enabling or disabling onboard network interfaces in the BIOS can cause PCI re-enumeration. A port can then get a different bus number and Linux interface name, leaving its DHCP configuration tied to the old name.
 
 ## Install
 
