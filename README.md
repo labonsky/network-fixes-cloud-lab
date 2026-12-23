@@ -1,6 +1,8 @@
 # Debian 13 dual Ethernet recovery
 
-Keep the connected 5 GbE port as the only management uplink. Bring up the second controller without adding a route or changing the switch. The owner recovered connectivity by changing enp16s0 to enp17s0 in ifupdown. The reason for the name change remains unknown. The initial inventory on 23 December 2026 confirmed a 5 Gbps full-duplex RTL8126 link using r8169 and DHCP via allow-hotplug. The RTL8127 appeared on PCI without a bound driver. The running 6.12.122 kernel's r8169 aliases omitted 10ec:8127. Rename, kernel upgrade and 10 GbE tests are pending.
+Keep the connected 5 GbE port as the only management uplink. Bring up the second controller without adding a route or changing the switch. The owner recovered connectivity by changing enp16s0 to enp17s0 in ifupdown. The boot journals show the same RTL8126A with the same permanent MAC at 0000:10:00.0 (enp16s0) on 21 December and 0000:11:00.0 (enp17s0) from the 22 December 15:06 CET boot onward. All nine recorded boots used 6.12.122+deb13-amd64. The PCI path changed and the old DHCP configuration no longer matched. What triggered PCI renumbering remains unknown.
+
+The initial inventory on 23 December 2026 confirmed a 5 Gbps full-duplex RTL8126 link using r8169 and DHCP via allow-hotplug. The RTL8127 appeared on PCI without a bound driver. The running 6.12.122 kernel's r8169 aliases omitted 10ec:8127. Rename, kernel upgrade and 10 GbE tests are pending.
 
 Use the physical host's KVM console. Confirm you can log in and reach GRUB before making changes. From Fish run `bash` once, then use Bash throughout, including after each reboot. Run blocks separately. Stop on any failed check.
 
