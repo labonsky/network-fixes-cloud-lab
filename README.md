@@ -15,10 +15,10 @@
 ## Install
 
 - Needs matching `allow-hotplug` and `iface … inet dhcp` entries for the 5 GbE port in `/etc/network/interfaces`.
-- [labonsky-bootstrap](https://github.com/labonsky/labonsky-bootstrap) runs [setup.sh](setup.sh). To run it alone from this checkout:
+- [labonsky-bootstrap](https://github.com/labonsky/labonsky-bootstrap) runs [network-fixes-could-lab-setup.sh](network-fixes-could-lab-setup.sh). To run it alone from this checkout:
 
 ```fish
-sudo bash setup.sh
+sudo bash network-fixes-could-lab-setup.sh
 ```
 
 - Reboot after success when prompted.
