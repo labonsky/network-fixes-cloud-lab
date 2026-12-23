@@ -1,6 +1,6 @@
 # Debian 13 dual Ethernet recovery
 
-Keep the connected 5 GbE port as the only management uplink. Bring up the second controller without adding a route or changing the switch. The owner recovered connectivity by changing enp16s0 to enp17s0 in ifupdown. The reason for the name change remains unknown. All tests below are pending.
+Keep the connected 5 GbE port as the only management uplink. Bring up the second controller without adding a route or changing the switch. The owner recovered connectivity by changing enp16s0 to enp17s0 in ifupdown. The reason for the name change remains unknown. The initial inventory on 23 December 2026 confirmed a 5 Gbps full-duplex RTL8126 link using r8169 and DHCP via allow-hotplug. The RTL8127 appeared on PCI without a bound driver. The running 6.12.122 kernel's r8169 aliases omitted 10ec:8127. Rename, kernel upgrade and 10 GbE tests are pending.
 
 Use the physical host's KVM console. Confirm you can log in and reach GRUB before making changes. From Fish run `bash` once, then use Bash throughout, including after each reboot. Run blocks separately. Stop on any failed check.
 
@@ -56,12 +56,13 @@ The last command should report no existing lan5g. Stop if the permanent address 
   sudo test ! -e /root/interfaces.before-lan5g
   sudo test ! -e /etc/systemd/network/10-lan5g.link
   sudo grep -qw enp17s0 /etc/network/interfaces
+  sudo ifquery --list --allow=hotplug | grep -x enp17s0
   sudo cp -a /etc/network/interfaces /root/interfaces.before-lan5g
   sudo mkdir -p /etc/systemd/network
   printf '[Match]\nPermanentMACAddress=%s\n\n[Link]\nName=lan5g\n' "$mac" |
     sudo tee /etc/systemd/network/10-lan5g.link
   sudo sed -i 's/\benp17s0\b/lan5g/g' /etc/network/interfaces
-  sudo ifquery --list | grep -x lan5g
+  sudo ifquery --list --allow=hotplug | grep -x lan5g
   sudo update-initramfs -u -k "$(uname -r)"
   sudo lsinitramfs "/boot/initrd.img-$(uname -r)" | grep -F 10-lan5g.link
 )
