@@ -1,56 +1,52 @@
 # Dual Ethernet on labonsky-lab
 
-The [bootstrap](https://github.com/labonsky/labonsky-bootstrap) integration runs [setup.sh](setup.sh) on this Debian 13 host. Both onboard controllers must be enabled in UEFI. Leave the 5 GbE cable connected. The 10 GbE cable is optional during setup.
+[setup.sh](setup.sh) does two things on Debian 13:
 
-| Controller | Boot name | Configuration |
+1. Binds static interface names to MAC addresses.
+2. Installs a kernel with a driver for the 10 GbE port.
+
+| Port | Controller | Name |
 | --- | --- | --- |
-| Realtek RTL8126 (10ec:8126) | lan5g | Existing ifupdown DHCP and management route |
-| Realtek RTL8127 (10ec:8127) | lan10g | Link enabled, no DHCP, IPv6 router advertisements disabled |
+| 5 GbE | Realtek RTL8126 | `lan5g` |
+| 10 GbE | Realtek RTL8127 | `lan10g` |
 
-udev matches the two distinct PCI device IDs. This works before the 10 GbE port has a Linux interface or a known MAC. The script expects one controller of each type. It keeps ifupdown and adds an initramfs hook so future kernels use the same names.
+## Why
 
-## Why fixed names matter
-
-Enabling or disabling onboard network interfaces in the BIOS can cause PCI re-enumeration. A port can then get a different bus number and Linux interface name, leaving its DHCP configuration tied to the old name.
+- Default names such as `enp16s0` contain the PCI bus number. When that number changes, the network configuration points at an interface that no longer exists.
+- Debian 13's 6.12 kernel has no RTL8127 driver. The `r8169` module in the [backports](https://backports.debian.org/Instructions/) kernel supports it.
 
 ## Install
 
-Confirm KVM console login and GRUB access first. Keep the current SSH session open. The installer expects the stock allow-hotplug DHCP stanza for the active RTL8126 and no extra files in interfaces.d. Do not combine this with the earlier manual rename procedure.
-
-To apply only the network patch from this checkout, run as the regular sudo user.
+Have console access ready, because the names change at the next boot.
 
 ```fish
 sudo bash setup.sh
+sudo reboot
 ```
 
-The installer keeps the running kernel on first install. It adds [Debian Backports](https://backports.debian.org/Instructions/) if needed, installs the backports kernel, headers and Realtek firmware, and checks r8169 plus registered NVIDIA and IT87 DKMS builds. It saves the first interfaces file at /root/interfaces.before-lab-ethernet. It stages both names for the next boot. It does not restart networking, change Tailscale or reboot.
+The 10 GbE port has no readable MAC until the new kernel is running. Run both commands once more after the first reboot to name it.
 
-If setup fails, stay on the running kernel and inspect the error and `dkms status`. APT changes can persist even after a failure. Check GRUB before restarting. After the final staging message, use `sudo reboot` with KVM open. Reconnect in a new SSH session.
+The script keeps the DHCP configuration of the 5 GbE port under its new name. It does not configure `lan10g`.
+
+## Verify
 
 ```fish
 uname -r
 ip -br link
-ip -4 route show default
-sudo ethtool -i lan5g
-sudo ethtool -i lan10g
-dkms status
-systemctl is-active tailscaled coolercontrold
-nvidia-smi -L
+ip route show default
 ```
 
-Check lan5g has the default route, both interfaces use r8169 and both GPUs are listed if NVIDIA was installed. NO-CARRIER is expected on unplugged lan10g. When home, connect a known 10 GbE peer, keeping management connected. Run `sudo ethtool lan10g` and check for link detected, 10000Mb/s and full duplex. Recheck the default route. A negotiated link alone does not demonstrate throughput or IP connectivity.
+The default route should use `lan5g`. `lan10g` can be down.
 
-## Recover through KVM
+## Undo the names
 
-If the kernel fails, choose the previous working kernel in GRUB under Advanced options. With the naming rules installed it should still call the 5 GbE port lan5g. The original 6.12 driver may expose only that port.
-
-To undo the naming change, first verify the backup and identify the current PCI path with `lspci -Dnnk`. Check the expected path name with `udevadm info -q property -p /sys/class/net/lan5g | grep ID_NET_NAME_PATH` when lan5g exists. Restore the backup and edit its two DHCP references if the path changed again.
+Run at the console. If the bus number has changed since the backup, correct the interface name in `/etc/network/interfaces` before rebooting.
 
 ```fish
 sudo cp -a /root/interfaces.before-lab-ethernet /etc/network/interfaces
-and sudo micro /etc/network/interfaces
-and sudo rm -f /etc/udev/rules.d/70-lab-ethernet.rules /etc/initramfs-tools/hooks/lab-ethernet
-and sudo update-initramfs -u -k all
+sudo rm -f /etc/systemd/network/10-lan5g.link /etc/systemd/network/10-lan10g.link
+sudo update-initramfs -u -k all
+sudo reboot
 ```
 
-Review the restored names, then reboot manually. This restores naming only. Backports packages and firmware stay installed. Avoid removing the fallback kernel. Only remove /etc/apt/sources.list.d/lab-backports.sources if this script created it and you no longer need backports updates.
+If the new kernel does not boot, choose the previous one in GRUB under Advanced options.
