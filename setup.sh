@@ -54,15 +54,6 @@ if grep -rsE '^[[:space:]]*(iface|auto|allow-hotplug)[[:space:]]' /etc/network/i
     die "Move management configuration from interfaces.d to $cfg."
 fi
 
-# PCI devices are visible even before there is a driver or cable.
-if [[ -z $nic10 ]]; then
-    grep -ils '^pci:v000010ECd00008127' /sys/bus/pci/devices/*/modalias >/dev/null ||
-        die 'RTL8127 absent from PCI. Check onboard LAN in UEFI.'
-    if modinfo -F alias r8169 | grep -i 'v000010ECd00008127' >/dev/null; then
-        die 'RTL8127 present and supported but no interface. Check lspci -nnk and journalctl -k for driver or firmware errors.'
-    fi
-fi
-
 # Roll back to this run's starting point, including a previous successful first pass.
 legacy=/etc/udev/rules.d/70-lab-ethernet.rules
 hook=/etc/initramfs-tools/hooks/lab-ethernet
@@ -96,32 +87,32 @@ fi
 update-initramfs -u -k all
 trap 'rm -rf "$snapshot"' EXIT
 
-# 2. Install a driver only when the RTL8127 still needs one.
-if [[ -z $nic10 ]]; then
-    apt-mark manual "linux-image-$(uname -r)"    # keep the current kernel as a fallback
-    if ! grep -rqsE '^[^#]*trixie-backports' /etc/apt/sources.list /etc/apt/sources.list.d; then
-        cat > /etc/apt/sources.list.d/lab-backports.sources <<'APT'
+# 2. Always install the RTL8127 driver: Backports kernel, matching headers and Realtek firmware.
+apt-mark manual "linux-image-$(uname -r)"    # keep the current kernel as a fallback
+cat > /etc/apt/sources.list.d/lab-backports.sources <<'APT'
 Types: deb
 URIs: https://deb.debian.org/debian
 Suites: trixie-backports
 Components: main non-free-firmware
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 APT
-    fi
-    apt-get update
-    apt-get install -y --no-remove linux-image-amd64/trixie-backports \
-        linux-headers-amd64/trixie-backports firmware-realtek/trixie-backports
-    kernel=$(dpkg-query -W -f='${Depends}' linux-image-amd64 | grep -oE 'linux-image-[0-9][^ ,:]*-amd64')
-    kernel=${kernel#linux-image-}
-    [[ -s /boot/vmlinuz-$kernel && -s /boot/initrd.img-$kernel ]] || die 'Missing new boot image.'
-    modinfo -k "$kernel" -F alias r8169 | grep -i 'v000010ECd00008127' >/dev/null ||
-        die "No RTL8127 support in $kernel."
-fi
+apt-get update
+apt-get install -y --no-remove linux-image-amd64/trixie-backports \
+    linux-headers-amd64/trixie-backports firmware-realtek/trixie-backports
+kernel=$(dpkg-query -W -f='${Depends}' linux-image-amd64 | grep -oE 'linux-image-[0-9][^ ,:]*-amd64')
+kernel=${kernel#linux-image-}
+[[ -s /boot/vmlinuz-$kernel && -s /boot/initrd.img-$kernel ]] || die 'Missing new boot image.'
+modinfo -k "$kernel" -F alias r8169 | grep -i 'v000010ECd00008127' >/dev/null ||
+    die "No RTL8127 support in $kernel."
 
-if [[ $nic5 == lan5g && $nic10 == lan10g ]]; then
+# The 10 GbE port has no readable MAC until the new kernel is running.
+if [[ $(uname -r) != "$kernel" ]]; then
+    echo "Done. Reboot into $kernel."
+    if [[ -z $nic10 ]]; then echo 'Then run this script again to name the 10 GbE port.'; fi
+elif [[ -z $nic10 ]]; then
+    die "No RTL8127 interface on $kernel. Check lspci -nnk and journalctl -k for driver or firmware errors."
+elif [[ $nic5 == lan5g && $nic10 == lan10g ]]; then
     echo 'Both interface names are active.'
-elif [[ -n $nic10 ]]; then
-    echo 'Done. Reboot to apply the names.'
 else
-    echo "Boot $kernel, then run this script again to name the 10 GbE port."
+    echo 'Done. Reboot to apply the names.'
 fi
