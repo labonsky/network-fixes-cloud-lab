@@ -94,6 +94,7 @@ if [[ $configured != lan5g ]]; then
     sed -Ei "/^[[:space:]]*(allow-hotplug|iface)[[:space:]]/s/([[:space:]])$configured([[:space:]]|$)/\\1lan5g\\2/" "$cfg"
 fi
 update-initramfs -u -k all
+trap 'rm -rf "$snapshot"' EXIT
 
 # 2. Install a driver only when the RTL8127 still needs one.
 if [[ -z $nic10 ]]; then
@@ -117,7 +118,6 @@ APT
         die "No RTL8127 support in $kernel."
 fi
 
-trap 'rm -rf "$snapshot"' EXIT
 if [[ $nic5 == lan5g && $nic10 == lan10g ]]; then
     echo 'Both interface names are active.'
 elif [[ -n $nic10 ]]; then
