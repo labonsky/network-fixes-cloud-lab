@@ -27,7 +27,7 @@ Only reboot after setup succeeds and asks you to. Use `sudo reboot` with KVM ope
 
 If the RTL8127 is missing from PCI, check onboard LAN in UEFI. If the running driver supports it but no interface appears, inspect `lspci -nnk` and `sudo journalctl -k -b` before retrying.
 
-On a staging failure the installer restores the network files from the start of that run and attempts to rebuild the boot images. APT changes can persist. If recovery fails, stay on the running kernel and repair the reported problem through KVM before rebooting.
+If naming or the initial initramfs rebuild fails, the installer restores the network files from the start of this run and retries the rebuild. Once that rebuild succeeds, the names stay in place even if APT or the new kernel checks fail. Package changes may persist. Keep the current kernel running and resolve the error through KVM before rebooting.
 
 The script keeps the DHCP configuration of the 5 GbE port under its new name. It does not configure `lan10g`.
 
