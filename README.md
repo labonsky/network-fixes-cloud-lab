@@ -1,35 +1,29 @@
-# Dual Ethernet on labonsky-lab
+# network-fixes-could-lab
 
-[setup.sh](setup.sh) does two things on Debian 13:
+## TL;DR
 
-1. Binds static interface names to MAC addresses.
-2. Installs a kernel with a driver for the 10 GbE port.
+- Keeps Ethernet names stable on the lab host when PCI bus numbers change.
+- Matches each port by permanent MAC address using systemd `.link` files.
+- Installs a [Debian Backports](https://backports.debian.org/Instructions/) kernel, headers and Realtek firmware if the current `r8169` driver lacks RTL8127 support.
+- Leaves networking running. Changes take effect after a manual reboot.
 
-| Port | Controller | Name |
+| Interface | Controller | Role |
 | --- | --- | --- |
-| 5 GbE | Realtek RTL8126 | `lan5g` |
-| 10 GbE | Realtek RTL8127 | `lan10g` |
-
-## Why
-
-- Default names such as `enp16s0` contain the PCI bus number. When that number changes, the network configuration points at an interface that no longer exists.
-- Debian 13's 6.12 kernel has no RTL8127 driver. The `r8169` module in the [backports](https://backports.debian.org/Instructions/) kernel supports it.
+| `lan5g` | RTL8126 · 5 GbE | Management, DHCP and default route |
+| `lan10g` | RTL8127 · 10 GbE | No address configured |
 
 ## Install
 
-Have console access ready, because the names change at the next boot.
+- Keep the KVM console open and the 5 GbE cable connected. Enable both ports in UEFI.
+- Keep matching `allow-hotplug` and `iface … inet dhcp` entries for the 5 GbE port in `/etc/network/interfaces`.
+- [labonsky-bootstrap](https://github.com/labonsky/labonsky-bootstrap) runs [setup.sh](setup.sh). For a standalone run, use this checkout on Debian 13.
 
 ```fish
 sudo bash setup.sh
 ```
 
-Only reboot after setup succeeds and asks you to. Use `sudo reboot` with KVM open. If the installer names a new kernel, boot that version and check `uname -r` and the management route. Run `sudo bash setup.sh` again from this checkout once the driver exposes the 10 GbE MAC. Reboot once more if prompted.
-
-If the RTL8127 is missing from PCI, check onboard LAN in UEFI. If the running driver supports it but no interface appears, inspect `lspci -nnk` and `sudo journalctl -k -b` before retrying.
-
-If naming or the initial initramfs rebuild fails, the installer restores the network files from the start of this run and retries the rebuild. Once that rebuild succeeds, the names stay in place even if APT or the new kernel checks fail. Package changes may persist. Keep the current kernel running and resolve the error through KVM before rebooting.
-
-The script keeps the DHCP configuration of the 5 GbE port under its new name. It does not configure `lan10g`.
+- Reboot only after success and when prompted. Select the requested kernel in GRUB.
+- If the first run installed a kernel, verify management access, then rerun the same command to bind the newly visible 10 GbE MAC. Reboot again if prompted.
 
 ## Verify
 
@@ -39,11 +33,19 @@ ip -br link
 ip route show default
 ```
 
-The default route should use `lan5g`. `lan10g` can be down.
+- Expect the default route on `lan5g`. An unplugged `lan10g` can stay down.
+- Missing PCI device? Check UEFI. Missing interface with a supported driver? Check `lspci -nnk` and `sudo journalctl -k -b`.
 
-## Undo the names
+## Recovery
 
-Run at the console. If the bus number has changed since the backup, correct the interface name in `/etc/network/interfaces` before rebooting.
+- **On failure, stay on the running kernel.** Resolve errors from the console before rebooting.
+- Naming or initial initramfs failure restores this run’s starting files and retries the rebuild. Confirm recovery succeeded.
+- A later package or kernel failure leaves staged names in place. Package changes may persist.
+- If the new kernel fails to boot, select the previous kernel under GRUB’s advanced options.
+
+### Restore the original names
+
+- At the console, check the backup and current PCI names first. These commands replace the interfaces file.
 
 ```fish
 sudo cp -a /root/interfaces.before-lab-ethernet /etc/network/interfaces
@@ -51,4 +53,5 @@ and sudo rm -f /etc/systemd/network/10-lan5g.link /etc/systemd/network/10-lan10g
 and sudo update-initramfs -u -k all
 ```
 
-Verify the restored DHCP name and successful image rebuild before running `sudo reboot`. If the new kernel does not boot, choose the previous one in GRUB under Advanced options.
+- Correct any stale DHCP interface name in `/etc/network/interfaces`.
+- Confirm the image rebuild succeeded and the restored configuration matches the hardware before rebooting.
