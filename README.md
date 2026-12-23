@@ -1,4 +1,4 @@
-# network-fixes-could-lab
+# network-fixes-cloud-lab
 
 ## TL;DR
 
@@ -14,10 +14,10 @@
 ## Install
 
 - Keep matching `allow-hotplug` and `iface … inet dhcp` entries for the 5 GbE port in `/etc/network/interfaces`.
-- [labonsky-bootstrap](https://github.com/labonsky/labonsky-bootstrap) runs [network-fixes-could-lab-setup.sh](network-fixes-could-lab-setup.sh). For a standalone run, use this checkout.
+- [bootstrap-cloud-lab](https://github.com/labonsky/bootstrap-cloud-lab) runs [network-fixes-cloud-lab-setup.sh](network-fixes-cloud-lab-setup.sh). For a standalone run, use this checkout.
 
 ```fish
-sudo bash network-fixes-could-lab-setup.sh
+sudo bash network-fixes-cloud-lab-setup.sh
 ```
 
 - A rerun can install a newer Backports kernel.
