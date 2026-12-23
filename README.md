@@ -2,10 +2,9 @@
 
 ## TL;DR
 
-- Keeps Ethernet names stable on the lab host when PCI bus numbers change.
-- Matches each port by permanent MAC address using systemd `.link` files.
-- Always installs the [Debian Backports](https://backports.debian.org/Instructions/) kernel, matching headers and Realtek firmware for RTL8127 support. APT skips packages that are already current.
-- Leaves networking running. Changes take effect after a manual reboot.
+- Uses permanent MACs in systemd `.link` files so PCI changes cannot rename the ports.
+- Always installs the [Debian Backports](https://backports.debian.org/Instructions/) kernel, matching headers and Realtek firmware for RTL8127 support.
+- Keeps networking up until you reboot.
 
 | Interface | Controller | Role |
 | --- | --- | --- |
@@ -14,16 +13,21 @@
 
 ## Install
 
-- Needs matching `allow-hotplug` and `iface … inet dhcp` entries for the 5 GbE port in `/etc/network/interfaces`.
-- [labonsky-bootstrap](https://github.com/labonsky/labonsky-bootstrap) runs [network-fixes-could-lab-setup.sh](network-fixes-could-lab-setup.sh). To run it alone from this checkout:
+- Keep matching `allow-hotplug` and `iface … inet dhcp` entries for the 5 GbE port in `/etc/network/interfaces`.
+- [labonsky-bootstrap](https://github.com/labonsky/labonsky-bootstrap) runs [network-fixes-could-lab-setup.sh](network-fixes-could-lab-setup.sh). For a standalone run, use this checkout.
 
 ```fish
 sudo bash network-fixes-could-lab-setup.sh
 ```
 
-- Reboot after success when prompted.
-- On a fresh install the 10 GbE MAC is only readable on the new kernel. Rerun the same command after that reboot to name the port, then reboot again.
 - A rerun can install a newer Backports kernel.
+
+## Reboot when prompted
+
+- If setup fails, stay on the running kernel and follow [recovery](#recovery).
+- Boot the requested kernel.
+- If prompted, rerun the installer after reboot to bind the newly visible `lan10g` MAC.
+- Reboot for name changes only when prompted.
 
 ## Verify
 
@@ -38,14 +42,14 @@ ip route show default
 
 ## Recovery
 
-- **On failure, stay on the running kernel.** Resolve errors from the console before rebooting.
-- Naming or initial initramfs failure restores this run’s starting files and retries the rebuild. Confirm recovery succeeded.
-- A later package or kernel failure leaves staged names in place. Package changes may persist.
+- Resolve errors from the console before rebooting.
+- After a naming or initial initramfs failure, verify the automatic file restore and rebuild succeeded.
+- Later failures leave staged names and may leave package changes.
 - If the new kernel fails to boot, select the previous kernel under GRUB’s advanced options.
 
 ### Restore the original names
 
-- At the console, check the backup and current PCI names first. These commands replace the interfaces file.
+- Check the backup and current PCI names at the console before replacing the interfaces file.
 
 ```fish
 sudo cp -a /root/interfaces.before-lab-ethernet /etc/network/interfaces
