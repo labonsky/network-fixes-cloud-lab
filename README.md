@@ -8,12 +8,13 @@
 
 | Interface | Controller | Role |
 | --- | --- | --- |
-| `lan5g` | RTL8126 · 5 GbE | Management, DHCP and default route |
-| `lan10g` | RTL8127 · 10 GbE | No address configured |
+| `lan5g` | RTL8126 · 5 GbE | Initial management, then unconfigured |
+| `lan10g` | RTL8127 · 10 GbE | DHCP and default route after migration |
 
 ## Install
 
-- Keep matching `allow-hotplug` and `iface … inet dhcp` entries for the 5 GbE port in `/etc/network/interfaces`.
+- Keep KVM available and leave 5 GbE connected. Connect the 10 GbE port to a network with DHCP and a gateway. Check any MAC-based reservation for the new port.
+- Use one `allow-hotplug` and `iface … inet dhcp` pair in `/etc/network/interfaces`. A fresh Debian install can start on 5 GbE.
 - [bootstrap-cloud-lab](https://github.com/labonsky/bootstrap-cloud-lab) runs [network-fixes-cloud-lab-setup.sh](network-fixes-cloud-lab-setup.sh). For a standalone run, use this checkout.
 
 ```fish
@@ -22,25 +23,41 @@ sudo bash network-fixes-cloud-lab-setup.sh
 
 - A rerun can install a newer Backports kernel.
 
-## Reboot when prompted
+## Switch to 10 GbE
 
-- If setup fails, stay on the running kernel and follow [recovery](#recovery).
-- Boot the requested kernel.
-- If prompted, rerun the installer after reboot to bind the newly visible `lan10g` MAC.
-- Reboot for name changes only when prompted.
+- If the driver or names are new, reboot after successful setup to load them.
+- With DHCP still on `lan5g`, bring up the spare port without running a DHCP client. Allow the link to negotiate.
+
+```fish
+sudo ip link set dev lan10g up
+ip -br link show lan10g
+cat /sys/class/net/lan10g/speed
+```
+
+- At `10000` Mb/s, rerun setup. It saves `/root/interfaces.before-lan10g` and stages DHCP on `lan10g` for the next boot. It leaves the running route alone.
+- With no carrier or a slower link, setup keeps the configured port. Link speed alone cannot confirm DHCP.
+- Reboot with KVM open after the switch is staged. Reconnect from FW13 and verify before disconnecting 5 GbE. There is no automatic failover.
 
 ## Verify
 
 ```fish
 uname -r
 ip -br link
-ip route show default
+ip -4 -br address
+ip -4 route show default
+cat /sys/class/net/lan10g/speed
 ```
 
-- Expect the default route on `lan5g`. An unplugged `lan10g` can stay down.
+- Expect `10000`, an IPv4 lease and default route on `lan10g`, and no DHCP lease on `lan5g`.
 - Missing 10 GbE interface on the new kernel? Check `lspci -nnk` and `sudo journalctl -k -b`.
 
 ## Recovery
+
+- If 10 GbE loses access, reconnect 5 GbE and use KVM. Restore the saved 5 GbE configuration, keep the MAC names and reboot after the copy succeeds.
+
+```fish
+sudo cp -a /root/interfaces.before-lan10g /etc/network/interfaces
+```
 
 - Resolve errors from the console before rebooting.
 - After a naming or initial initramfs failure, verify the automatic file restore and rebuild succeeded.

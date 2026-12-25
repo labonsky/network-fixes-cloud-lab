@@ -36,23 +36,37 @@ write_link() {
 nic5=$(find_nic 8126)
 nic10=$(find_nic 8127)
 [[ -n $nic5 ]] || die 'RTL8126 interface not found.'
-# Require one matching pair of live declarations. A rerun may already say lan5g.
-configured=$(awk -v nic="$nic5" '
-    $1 == "allow-hotplug" && ($2 == nic || $2 == "lan5g") {
-        hot = $2; count++; if (NF != 2) bad = 1
+# Accept the installer names and the persistent names, with one DHCP uplink.
+configured=$(awk -v five="$nic5" -v ten="$nic10" '
+    function lab(n) { return n != "" && (n == five || n == ten || n == "lan5g" || n == "lan10g") }
+    $1 == "auto" || $1 == "allow-auto" || $1 == "allow-hotplug" {
+        for (i = 2; i <= NF; i++) if (lab($i)) {
+            if ($1 != "allow-hotplug" || NF != 2) bad = 1
+            hot = $i; count++
+        }
     }
-    $1 == "iface" && ($2 == nic || $2 == "lan5g") {
+    $1 == "iface" && lab($2) {
         iface = $2; seen++; if (NF != 4 || $3 != "inet" || $4 != "dhcp") bad = 1
     }
     END {
         if (bad || count != 1 || seen != 1 || hot != iface) exit 1
         print iface
     }
-' "$cfg") || die "Expected matching allow-hotplug and iface ... inet dhcp lines for $nic5 or lan5g."
-if grep -rsE '^[[:space:]]*(iface|auto|allow-hotplug)[[:space:]]' /etc/network/interfaces.d |
-    grep -Fw -e "$nic5" -e lan5g >/dev/null; then
+' "$cfg") || die "Expected one allow-hotplug and iface ... inet dhcp pair for the lab ports in $cfg."
+if grep -rsE '^[[:space:]]*(iface|auto|allow-auto|allow-hotplug)[[:space:]]' /etc/network/interfaces.d |
+    grep -Fw -e "$nic5" -e "${nic10:-lan10g}" -e lan5g -e lan10g >/dev/null; then
     die "Move management configuration from interfaces.d to $cfg."
 fi
+uplink=lan5g
+if [[ $configured == lan10g || $configured == "$nic10" ]]; then
+    [[ -n $nic10 ]] || die 'Configured RTL8127 missing. Check the driver from KVM.'
+    uplink=lan10g
+fi
+
+# Only rewrite the two validated declarations. Leave the live network alone.
+rename_dhcp() {
+    sed -Ei "s/^([[:space:]]*(allow-hotplug|iface)[[:space:]]+)$1([[:space:]]|$)/\\1$2\\3/" "$cfg"
+}
 
 # Roll back to this run's starting point, including a previous successful first pass.
 legacy=/etc/udev/rules.d/70-lab-ethernet.rules
@@ -81,9 +95,7 @@ mkdir -p /etc/systemd/network
 write_link "$nic5" lan5g
 if [[ -n $nic10 ]]; then write_link "$nic10" lan10g; fi
 rm -f "$legacy" "$hook"
-if [[ $configured != lan5g ]]; then
-    sed -Ei "/^[[:space:]]*(allow-hotplug|iface)[[:space:]]/s/([[:space:]])$configured([[:space:]]|$)/\\1lan5g\\2/" "$cfg"
-fi
+if [[ $configured != "$uplink" ]]; then rename_dhcp "$configured" "$uplink"; fi
 update-initramfs -u -k all
 trap 'rm -rf "$snapshot"' EXIT
 
@@ -105,14 +117,26 @@ kernel=${kernel#linux-image-}
 modinfo -k "$kernel" -F alias r8169 | grep -i 'v000010ECd00008127' >/dev/null ||
     die "No RTL8127 support in $kernel."
 
-# The 10 GbE port has no readable MAC until the new kernel is running.
-if [[ $(uname -r) != "$kernel" ]]; then
-    echo "Done. Reboot into $kernel."
-    if [[ -z $nic10 ]]; then echo 'Then run this script again to name the 10 GbE port.'; fi
-elif [[ -z $nic10 ]]; then
-    die "No RTL8127 interface on $kernel. Check lspci -nnk and journalctl -k for driver or firmware errors."
-elif [[ $nic5 == lan5g && $nic10 == lan10g ]]; then
-    echo 'Both interface names are active.'
+# 3. Stage the switch only after the driver checks and a negotiated 10 GbE link.
+if [[ -z $nic10 && $(uname -r) == "$kernel" ]]; then
+    die "No RTL8127 interface on $kernel. Check lspci -nnk and journalctl -k."
+fi
+if [[ -n $nic10 ]] && grep -qx 1 "/sys/class/net/$nic10/carrier" 2>/dev/null &&
+    grep -qx 10000 "/sys/class/net/$nic10/speed" 2>/dev/null; then
+    if [[ $uplink == lan5g ]]; then
+        cp -a "$cfg" /root/interfaces.before-lan10g
+        rename_dhcp lan5g lan10g
+        echo 'DHCP staged on lan10g. Keep KVM available and reboot to switch.'
+    else
+        echo 'DHCP already configured on lan10g.'
+    fi
+elif [[ $uplink == lan5g ]]; then
+    echo 'Keeping DHCP on lan5g. After reboot, connect and bring up lan10g, then rerun setup at 10000 Mb/s.'
 else
-    echo 'Done. Reboot to apply the names.'
+    echo 'Warning: lan10g is configured but 10 GbE is not confirmed. Check connectivity before rebooting.' >&2
+fi
+if [[ $(uname -r) != "$kernel" ]]; then
+    echo "Reboot into $kernel."
+elif [[ $nic5 != lan5g || $nic10 != lan10g ]]; then
+    echo 'Reboot to apply the interface names.'
 fi
