@@ -1,68 +1,48 @@
 # network-fixes-cloud-lab
 
-## TL;DR
-
-- Uses permanent MACs in systemd `.link` files so PCI changes cannot rename the ports.
-- Always installs the [Debian Backports](https://backports.debian.org/Instructions/) kernel, matching headers and Realtek firmware for RTL8127 support.
-- Keeps networking up until you reboot.
-
-| Interface | Controller | Role |
-| --- | --- | --- |
-| `lan5g` | RTL8126 · 5 GbE | Initial management, then unconfigured |
-| `lan10g` | RTL8127 · 10 GbE | DHCP and default route after migration |
+- Debian 13 with ifupdown and ifenslave. Only `bond0` requests DHCP.
+- `lan10g` (RTL8127) is preferred whenever its link is up. `lan5g` (RTL8126) takes over on carrier loss.
+- Link checks run every 100 ms. A failed gateway or upstream path with carrier still present does not trigger failover.
+- Permanent MAC-based names survive PCI changes. Setup installs the Backports kernel, headers and Realtek firmware.
 
 ## Install
 
-- Keep KVM available and leave 5 GbE connected. Connect the 10 GbE port to a network with DHCP and a gateway. Check any MAC-based reservation for the new port.
-- Use one `allow-hotplug` and `iface … inet dhcp` pair in `/etc/network/interfaces`. A fresh Debian install can start on 5 GbE.
-- [bootstrap-cloud-lab](https://github.com/labonsky/bootstrap-cloud-lab) runs [network-fixes-cloud-lab-setup.sh](network-fixes-cloud-lab-setup.sh). For a standalone run, use this checkout.
+- Keep KVM open. Connect both ports to the same untagged LAN with DHCP. Leave switch aggregation and LACP off.
+- Start with one `allow-hotplug` and `iface … inet dhcp` pair on either port. The working 10 GbE configuration is accepted.
+- [Bootstrap](https://github.com/labonsky/bootstrap-cloud-lab) runs the installer. To stage just networking from this checkout, run
 
 ```fish
 sudo bash network-fixes-cloud-lab-setup.sh
 ```
 
-- A rerun can install a newer Backports kernel.
-
-## Switch to 10 GbE
-
-- If the driver or names are new, reboot after successful setup to load them.
-- With DHCP still on `lan5g`, bring up the spare port without running a DHCP client. Allow the link to negotiate.
-
-```fish
-sudo ip link set dev lan10g up
-ip -br link show lan10g
-cat /sys/class/net/lan10g/speed
-```
-
-- At `10000` Mb/s, rerun setup. It saves `/root/interfaces.before-lan10g` and stages DHCP on `lan10g` for the next boot. It leaves the running route alone.
-- With no carrier or a slower link, setup keeps the configured port. Link speed alone cannot confirm DHCP.
-- Reboot with KVM open after the switch is staged. Reconnect from FW13 and verify before disconnecting 5 GbE. There is no automatic failover.
+- Setup leaves the running route alone. A rerun can upgrade the kernel.
+- If the RTL8127 needs the new kernel first, reboot on 5 GbE and rerun when prompted.
+- After successful staging, reboot with KVM available. The DHCP address can change.
 
 ## Verify
 
 ```fish
-uname -r
-ip -br link
+cat /proc/net/bonding/bond0
 ip -4 -br address
 ip -4 route show default
-cat /sys/class/net/lan10g/speed
 ```
 
-- Expect `10000`, an IPv4 lease and default route on `lan10g`, and no DHCP lease on `lan5g`.
-- Missing 10 GbE interface on the new kernel? Check `lspci -nnk` and `sudo journalctl -k -b`.
+- Expect active-backup, both members up, and `lan10g` active at 10000 Mb/s. Check that the LAN lease and default route use `bond0`.
+- With KVM open and the standby link up, unplug only 10 GbE. Verify `lan5g` becomes active and open a new SSH session from FW13.
+- Reconnect 10 GbE and repeat the checks. Expect `lan10g` active again.
 
 ## Recovery
 
-- If 10 GbE loses access, reconnect 5 GbE and use KVM. Restore the saved 5 GbE configuration, keep the MAC names and reboot after the copy succeeds.
+- If staging fails, stay on the running kernel. Check any initramfs recovery errors before rebooting.
+- If the new kernel fails, select the previous one in GRUB.
+- To undo the bond from KVM, check the saved DHCP port and reconnect its cable. Restore the file and reboot only after the copy succeeds.
 
 ```fish
-sudo cp -a /root/interfaces.before-lan10g /etc/network/interfaces
+sudo cat /root/interfaces.before-bond0
+sudo cp -a /root/interfaces.before-bond0 /etc/network/interfaces
 ```
 
-- Resolve errors from the console before rebooting.
-- After a naming or initial initramfs failure, verify the automatic file restore and rebuild succeeded.
-- Later failures leave staged names and may leave package changes.
-- If the new kernel fails to boot, select the previous kernel under GRUB’s advanced options.
+- Keep the MAC bindings for this rollback. Rerunning setup stages the bond again.
 
 ### Restore the original names
 

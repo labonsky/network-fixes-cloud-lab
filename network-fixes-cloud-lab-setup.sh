@@ -26,6 +26,12 @@ find_nic() {
 # Bind a name to the MAC of an interface.
 write_link() {
     local nic=$1 name=$2
+    # Bond members can share the active MAC. Keep their original permanent bindings.
+    if [[ -d /sys/class/net/$nic/bonding_slave ]]; then
+        [[ $nic == "$name" && -s /etc/systemd/network/10-$name.link ]] ||
+            die "Missing permanent name binding for $nic."
+        return
+    fi
     [[ $(<"/sys/class/net/$nic/addr_assign_type") == 0 ]] || die "$nic does not use its permanent MAC."
     printf '[Match]\nPermanentMACAddress=%s\n\n[Link]\nName=%s\n' \
         "$(<"/sys/class/net/$nic/address")" "$name" > "/etc/systemd/network/10-$name.link"
@@ -36,29 +42,47 @@ write_link() {
 nic5=$(find_nic 8126)
 nic10=$(find_nic 8127)
 [[ -n $nic5 ]] || die 'RTL8126 interface not found.'
-# Accept the installer names and the persistent names, with one DHCP uplink.
-configured=$(awk -v five="$nic5" -v ten="$nic10" '
-    function lab(n) { return n != "" && (n == five || n == ten || n == "lan5g" || n == "lan10g") }
+bond=$(cat <<'BOND'
+auto bond0
+iface bond0 inet dhcp
+    bond-mode active-backup
+    bond-miimon 100
+    bond-updelay 200
+    bond-slaves lan10g lan5g
+    bond-primary lan10g
+BOND
+)
+
+# A rerun accepts the managed bond or one physical DHCP port, never both.
+configured=$(awk -v five="$nic5" -v ten="$nic10" -v bond="$bond" '
+    function lab(n) { return n != "" && (n == "bond0" || n == five || n == ten || n == "lan5g" || n == "lan10g") }
     $1 == "auto" || $1 == "allow-auto" || $1 == "allow-hotplug" {
         for (i = 2; i <= NF; i++) if (lab($i)) {
-            if ($1 != "allow-hotplug" || NF != 2) bad = 1
+            if ($1 != ($i == "bond0" ? "auto" : "allow-hotplug") || NF != 2) bad = 1
             hot = $i; count++
         }
     }
     $1 == "iface" && lab($2) {
         iface = $2; seen++; if (NF != 4 || $3 != "inet" || $4 != "dhcp") bad = 1
     }
+    $1 == "auto" && $2 == "bond0" {
+        n = split(bond, lines, "\n")
+        for (i = 2; i <= n; i++) if (getline <= 0 || $0 != lines[i]) exit 1
+        iface = "bond0"; seen++
+    }
     END {
         if (bad || count != 1 || seen != 1 || hot != iface) exit 1
         print iface
     }
-' "$cfg") || die "Expected one allow-hotplug and iface ... inet dhcp pair for the lab ports in $cfg."
+' "$cfg") || die "Expected the managed bond or a single allow-hotplug DHCP pair for the lab ports in $cfg."
 if grep -rsE '^[[:space:]]*(iface|auto|allow-auto|allow-hotplug)[[:space:]]' /etc/network/interfaces.d |
-    grep -Fw -e "$nic5" -e "${nic10:-lan10g}" -e lan5g -e lan10g >/dev/null; then
+    grep -Fw -e "$nic5" -e "${nic10:-lan10g}" -e lan5g -e lan10g -e bond0 >/dev/null; then
     die "Move management configuration from interfaces.d to $cfg."
 fi
 uplink=lan5g
-if [[ $configured == lan10g || $configured == "$nic10" ]]; then
+if [[ $configured == bond0 ]]; then
+    uplink=bond0
+elif [[ $configured == lan10g || $configured == "$nic10" ]]; then
     [[ -n $nic10 ]] || die 'Configured RTL8127 missing. Check the driver from KVM.'
     uplink=lan10g
 fi
@@ -109,7 +133,7 @@ Components: main non-free-firmware
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 APT
 apt-get update
-apt-get install -y --no-remove linux-image-amd64/trixie-backports \
+apt-get install -y --no-remove ifenslave linux-image-amd64/trixie-backports \
     linux-headers-amd64/trixie-backports firmware-realtek/trixie-backports
 kernel=$(dpkg-query -W -f='${Depends}' linux-image-amd64 | grep -oE 'linux-image-[0-9][^ ,:]*-amd64')
 kernel=${kernel#linux-image-}
@@ -117,26 +141,22 @@ kernel=${kernel#linux-image-}
 modinfo -k "$kernel" -F alias r8169 | grep -i 'v000010ECd00008127' >/dev/null ||
     die "No RTL8127 support in $kernel."
 
-# 3. Stage the switch only after the driver checks and a negotiated 10 GbE link.
-if [[ -z $nic10 && $(uname -r) == "$kernel" ]]; then
-    die "No RTL8127 interface on $kernel. Check lspci -nnk and journalctl -k."
-fi
-if [[ -n $nic10 ]] && grep -qx 1 "/sys/class/net/$nic10/carrier" 2>/dev/null &&
-    grep -qx 10000 "/sys/class/net/$nic10/speed" 2>/dev/null; then
-    if [[ $uplink == lan5g ]]; then
-        cp -a "$cfg" /root/interfaces.before-lan10g
-        rename_dhcp lan5g lan10g
-        echo 'DHCP staged on lan10g. Keep KVM available and reboot to switch.'
-    else
-        echo 'DHCP already configured on lan10g.'
-    fi
-elif [[ $uplink == lan5g ]]; then
-    echo 'Keeping DHCP on lan5g. After reboot, connect and bring up lan10g, then rerun setup at 10000 Mb/s.'
+# 3. Keep the existing route until reboot. Save a single-port recovery config.
+modinfo -k "$kernel" bonding >/dev/null || die "No bonding module in $kernel."
+if [[ $uplink == bond0 ]]; then
+    echo 'Active-backup bond already configured.'
+elif [[ -z $nic10 ]]; then
+    [[ $(uname -r) != "$kernel" ]] || die "No RTL8127 interface on $kernel."
+    echo 'Keep 5 GbE connected. Rerun after reboot to bind the RTL8127 and stage bond0.'
 else
-    echo 'Warning: lan10g is configured but 10 GbE is not confirmed. Check connectivity before rebooting.' >&2
+    cp -a "$cfg" /root/interfaces.before-bond0
+    sed -E "/^[[:space:]]*(allow-hotplug|iface)[[:space:]]+$uplink([[:space:]]|$)/d" "$cfg" > "$snapshot/interfaces"
+    printf '\n%s\n' "$bond" >> "$snapshot/interfaces"
+    ifquery -i "$snapshot/interfaces" bond0 >/dev/null
+    install -m 0644 "$snapshot/interfaces" "$cfg.new"
+    mv -f "$cfg.new" "$cfg"
+    echo "DHCP staged on bond0. Keep KVM open and reboot. Recovery port: $uplink."
 fi
 if [[ $(uname -r) != "$kernel" ]]; then
     echo "Reboot into $kernel."
-elif [[ $nic5 != lan5g || $nic10 != lan10g ]]; then
-    echo 'Reboot to apply the interface names.'
 fi
