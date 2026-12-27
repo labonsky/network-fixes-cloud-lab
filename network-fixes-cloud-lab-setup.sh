@@ -56,6 +56,10 @@ BOND
 # A rerun accepts the managed bond or one physical DHCP port, never both.
 configured=$(awk -v five="$nic5" -v ten="$nic10" -v bond="$bond" '
     function lab(n) { return n != "" && (n == "bond0" || n == five || n == ten || n == "lan5g" || n == "lan10g") }
+    # Removing a DHCP declaration would attach its options to a different interface.
+    NF == 0 || $1 ~ /^#/ { next }
+    $1 ~ /^(iface|mapping|auto|allow-.+|source|source-directory)$/ { managed = 0 }
+    managed { bad = 1 }
     $1 == "auto" || $1 == "allow-auto" || $1 == "allow-hotplug" {
         for (i = 2; i <= NF; i++) if (lab($i)) {
             if ($1 != ($i == "bond0" ? "auto" : "allow-hotplug") || NF != 2) bad = 1
@@ -63,18 +67,18 @@ configured=$(awk -v five="$nic5" -v ten="$nic10" -v bond="$bond" '
         }
     }
     $1 == "iface" && lab($2) {
-        iface = $2; seen++; if (NF != 4 || $3 != "inet" || $4 != "dhcp") bad = 1
+        managed = 1; iface = $2; seen++; if (NF != 4 || $3 != "inet" || $4 != "dhcp") bad = 1
     }
     $1 == "auto" && $2 == "bond0" {
         n = split(bond, lines, "\n")
         for (i = 2; i <= n; i++) if (getline <= 0 || $0 != lines[i]) exit 1
-        iface = "bond0"; seen++
+        managed = 1; iface = "bond0"; seen++
     }
     END {
         if (bad || count != 1 || seen != 1 || hot != iface) exit 1
         print iface
     }
-' "$cfg") || die "Expected the managed bond or a single allow-hotplug DHCP pair for the lab ports in $cfg."
+' "$cfg") || die "Expected the managed bond or one allow-hotplug DHCP pair without extra options in $cfg."
 if grep -rsE '^[[:space:]]*(iface|auto|allow-auto|allow-hotplug)[[:space:]]' /etc/network/interfaces.d |
     grep -Fw -e "$nic5" -e "${nic10:-lan10g}" -e lan5g -e lan10g -e bond0 >/dev/null; then
     die "Move management configuration from interfaces.d to $cfg."
